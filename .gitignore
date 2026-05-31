@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+
+# workspace: 作業用一時ファイル(README のみ追跡)
+workspace/*
+!workspace/README.md
+!workspace/.gitkeep

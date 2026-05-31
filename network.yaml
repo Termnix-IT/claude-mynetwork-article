@@ -1,0 +1,35 @@
+# 自宅ネットワーク構成定義
+# スキーマ詳細は REQUIREMENTS.md を参照
+# 実装フェーズで workspace/ 配下の draw.io を元に初期投入する
+
+devices: []
+  # - id: router1
+  #   name: メインルータ
+  #   type: router        # router / switch / ap / server / nas / pc / iot ...
+  #   ports:
+  #     - { id: wan,  type: fiber }
+  #     - { id: lan1, type: lan }
+
+cables: []
+  # - from: { device: onu,     port: lan1 }
+  #   to:   { device: router1, port: wan }
+  #   type: fiber           # lan / fiber
+
+vlans: []
+  # - id: 10
+  #   name: home
+  #   subnet: 192.168.10.0/24
+  #   ports:
+  #     - { device: sw1, port: 1 }
+
+hosts:
+  static: []
+    # - { name: nas, ip: 192.168.10.10, vlan: 10, type: nas }
+  dhcp: []
+    # - { vlan: 10, category: pc,  count: 3 }
+
+services: []
+  # - name: Samba
+  #   host: nas
+  #   port: 445
+  #   depends_on: []
