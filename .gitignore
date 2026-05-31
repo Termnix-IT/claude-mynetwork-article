@@ -12,6 +12,10 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Claude Code: ローカル設定等は除外、slash commands のみ追跡
+.claude/*
+!.claude/commands/
+
 # workspace: 作業用一時ファイル(README のみ追跡)
 workspace/*
 !workspace/README.md
