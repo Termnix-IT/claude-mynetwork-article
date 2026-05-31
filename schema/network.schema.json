@@ -5,6 +5,19 @@
   "required": ["devices", "cables", "vlans", "hosts", "services"],
   "additionalProperties": false,
   "properties": {
+    "zones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name"],
+        "additionalProperties": false,
+        "properties": {
+          "id":          { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$" },
+          "name":        { "type": "string" },
+          "description": { "type": "string" }
+        }
+      }
+    },
     "devices": {
       "type": "array",
       "items": {
@@ -16,6 +29,8 @@
           "name":   { "type": "string" },
           "type":   { "enum": ["router", "switch", "ap", "server", "nas", "pc", "iot", "other"] },
           "vendor": { "type": "string" },
+          "zone":   { "type": "string" },
+          "notes":  { "type": "string" },
           "ports": {
             "type": "array",
             "items": {

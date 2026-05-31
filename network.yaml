@@ -7,11 +7,21 @@
 #   - 物理ポート/ケーブル種別は draw.io 未記載のため簡易仮置き(全LAN)
 #   - DHCP端末は未確定(後追加)
 
+zones:
+  - id: dmz
+    name: 外部公開ゾーン・DMZ
+    description: AX1800 LAN / 192.168.5.x
+  - id: internal
+    name: 内部ネットワーク
+    description: ER605 配下
+
 devices:
   - id: ax1800
     name: AX1800
     type: router
     vendor: TP-Link
+    zone: dmz
+    notes: ポートFW / DDNS / DHCP / IPv6
     ports:
       - { id: wan,  type: lan }   # ISP側(対象外)
       - { id: lan1, type: lan }
@@ -20,6 +30,8 @@ devices:
   - id: ubuntu
     name: Ubuntu (iiyama)
     type: server
+    zone: dmz
+    notes: Web / Minecraft / Discord Bot / AnyDesk
     ports:
       - { id: lan1, type: lan }
 
@@ -27,6 +39,8 @@ devices:
     name: ER605
     type: router
     vendor: TP-Link
+    zone: internal
+    notes: VLAN / ACL / SNMP
     ports:
       - { id: wan,  type: lan }
       - { id: lan1, type: lan }
@@ -38,6 +52,7 @@ devices:
     name: SG108E
     type: switch
     vendor: TP-Link
+    zone: internal
     ports:
       - { id: 1, type: lan }   # uplink to er605
       - { id: 2, type: lan }
@@ -45,6 +60,8 @@ devices:
   - id: rpi
     name: Raspberry Pi
     type: server
+    zone: internal
+    notes: Zabbix Server / SMB
     ports:
       - { id: lan1, type: lan }
 
