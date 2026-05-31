@@ -1,0 +1,67 @@
+# 物理配線図 (auto-generated)
+direction: down
+
+"ax1800": |md
+  **AX1800**
+
+  _router_
+|
+"ax1800": {
+  style.fill: "#FFE6CC"
+  style.stroke: "#D79B00"
+  style.border-radius: 8
+
+}
+
+"ubuntu": |md
+  **Ubuntu (iiyama)**
+
+  _server_
+|
+"ubuntu": {
+  style.fill: "#D5E8D4"
+  style.stroke: "#82B366"
+  style.border-radius: 8
+
+}
+
+"er605": |md
+  **ER605**
+
+  _router_
+|
+"er605": {
+  style.fill: "#FFE6CC"
+  style.stroke: "#D79B00"
+  style.border-radius: 8
+
+}
+
+"sw": |md
+  **SG108E**
+
+  _switch_
+|
+"sw": {
+  style.fill: "#DAE8FC"
+  style.stroke: "#6C8EBF"
+  style.border-radius: 8
+
+}
+
+"rpi": |md
+  **Raspberry Pi**
+
+  _server_
+|
+"rpi": {
+  style.fill: "#D5E8D4"
+  style.stroke: "#82B366"
+  style.border-radius: 8
+
+}
+
+"ax1800" -- "ubuntu": "lan1 — lan1 (lan)" { style.stroke: "#6C8EBF"; style.stroke-width: 2 }
+"ax1800" -- "er605": "lan2 — wan (lan)" { style.stroke: "#6C8EBF"; style.stroke-width: 2 }
+"er605" -- "sw": "lan1 — 1 (lan)" { style.stroke: "#6C8EBF"; style.stroke-width: 2 }
+"er605" -- "rpi": "lan2 — lan1 (lan)" { style.stroke: "#6C8EBF"; style.stroke-width: 2 }

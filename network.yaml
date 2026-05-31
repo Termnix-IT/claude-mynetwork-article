@@ -1,35 +1,118 @@
 # 自宅ネットワーク構成定義
-# スキーマ詳細は REQUIREMENTS.md を参照
-# 実装フェーズで workspace/ 配下の draw.io を元に初期投入する
+# スキーマ詳細は REQUIREMENTS.md / schema/network.schema.json を参照
+#
+# 注意:
+#   - 外部接続(Internet/PPPoE/DDNS), AWS, WiFi(SSID/暗号) は対象外
+#   - DDNSホスト名/S3バケット名等の公開識別子も伏せている
+#   - 物理ポート/ケーブル種別は draw.io 未記載のため簡易仮置き(全LAN)
+#   - DHCP端末は未確定(後追加)
 
-devices: []
-  # - id: router1
-  #   name: メインルータ
-  #   type: router        # router / switch / ap / server / nas / pc / iot ...
-  #   ports:
-  #     - { id: wan,  type: fiber }
-  #     - { id: lan1, type: lan }
+devices:
+  - id: ax1800
+    name: AX1800
+    type: router
+    vendor: TP-Link
+    ports:
+      - { id: wan,  type: lan }   # ISP側(対象外)
+      - { id: lan1, type: lan }
+      - { id: lan2, type: lan }
 
-cables: []
-  # - from: { device: onu,     port: lan1 }
-  #   to:   { device: router1, port: wan }
-  #   type: fiber           # lan / fiber
+  - id: ubuntu
+    name: Ubuntu (iiyama)
+    type: server
+    ports:
+      - { id: lan1, type: lan }
 
-vlans: []
-  # - id: 10
-  #   name: home
-  #   subnet: 192.168.10.0/24
-  #   ports:
-  #     - { device: sw1, port: 1 }
+  - id: er605
+    name: ER605
+    type: router
+    vendor: TP-Link
+    ports:
+      - { id: wan,  type: lan }
+      - { id: lan1, type: lan }
+      - { id: lan2, type: lan }
+      - { id: lan3, type: lan }
+      - { id: lan4, type: lan }
+
+  - id: sw
+    name: SG108E
+    type: switch
+    vendor: TP-Link
+    ports:
+      - { id: 1, type: lan }   # uplink to er605
+      - { id: 2, type: lan }
+
+  - id: rpi
+    name: Raspberry Pi
+    type: server
+    ports:
+      - { id: lan1, type: lan }
+
+cables:
+  - from: { device: ax1800, port: lan1 }
+    to:   { device: ubuntu, port: lan1 }
+    type: lan
+  - from: { device: ax1800, port: lan2 }
+    to:   { device: er605,  port: wan }
+    type: lan
+  - from: { device: er605,  port: lan1 }
+    to:   { device: sw,     port: 1 }
+    type: lan
+  - from: { device: er605,  port: lan2 }
+    to:   { device: rpi,    port: lan1 }
+    type: lan
+
+vlans:
+  - name: dmz
+    subnet: 192.168.5.0/24
+    description: AX1800配下のDMZセグメント(VLAN無し)
+    ports:
+      - { device: ax1800, port: lan1 }
+      - { device: ax1800, port: lan2 }
+      - { device: ubuntu, port: lan1 }
+      - { device: er605,  port: wan }
+
+  - id: 10
+    name: clients
+    subnet: 192.168.10.0/24
+    ports:
+      - { device: sw, port: 1 }
+
+  - id: 20
+    name: servers
+    subnet: 192.168.20.0/24
+    ports:
+      - { device: rpi, port: lan1 }
+      - { device: er605, port: lan2 }
+
+  - id: 30
+    name: wifi
+    subnet: 192.168.30.0/24
+
+  - id: 40
+    name: test
+    subnet: 192.168.40.0/24
 
 hosts:
-  static: []
-    # - { name: nas, ip: 192.168.10.10, vlan: 10, type: nas }
+  static:
+    - { name: ax1800, ip: 192.168.5.1,    vlan: dmz, type: router }
+    - { name: ubuntu, ip: 192.168.5.9,    vlan: dmz, type: server }
+    - { name: er605,  ip: 192.168.5.2,    vlan: dmz, type: router }   # WAN側IP
+    - { name: sw,     ip: 192.168.10.2,   vlan: 10,  type: switch }
+    - { name: rpi,    ip: 192.168.20.100, vlan: 20,  type: server }
   dhcp: []
-    # - { vlan: 10, category: pc,  count: 3 }
 
-services: []
-  # - name: Samba
-  #   host: nas
-  #   port: 445
-  #   depends_on: []
+services:
+  # Ubuntu 上で公開しているサービス
+  - { name: web,         host: ubuntu, port: 80,    depends_on: [] }
+  - { name: minecraft,   host: ubuntu, port: 25565, depends_on: [] }
+  - { name: discord_bot, host: ubuntu,              depends_on: [] }
+  - { name: anydesk,     host: ubuntu,              depends_on: [] }
+  - { name: zabbix_agent, host: ubuntu, port: 10050, depends_on: [] }
+
+  # Raspberry Pi 上のサービス
+  - { name: samba,         host: rpi, port: 445, depends_on: [] }
+  - { name: zabbix_server, host: rpi, depends_on: [zabbix_agent, snmp_er605] }
+
+  # 監視対象側のエージェント
+  - { name: snmp_er605, host: er605, port: 161, depends_on: [] }
