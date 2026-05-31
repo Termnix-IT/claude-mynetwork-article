@@ -92,13 +92,16 @@ def host_vlan_map(data: dict) -> dict:
 
 
 def device_container_path(dev: dict, host_vlans: dict, dmz_vlan_key) -> list:
+    """device の D2 コンテナパス。
+    internal の VLAN 内デバイスは `internal.vlans.vlan_<key>` の下に置く。
+    """
     zone = dev.get("zone")
     if zone is None:
         return []
     path = [zone]
     v = host_vlans.get(dev["id"])
     if v is not None and v != dmz_vlan_key and zone != "dmz":
-        path.append(f"vlan_{v}")
+        path.extend(["vlans", f"vlan_{v}"])
     return path
 
 
@@ -144,6 +147,12 @@ def render_unified(data: dict) -> str:
     out.append("# 自宅ネットワーク構成図 (auto-generated)")
     out.append("# Source: network.yaml")
     out.append("")
+    # 比率 4:3 (横長) を狙う:
+    # 比率 4:3 (横長) を狙う:
+    #   top : direction: down  -> DMZ を上、Internal を下に積む
+    #   DMZ 内 : direction: right (ax1800, ubuntu を横並び)
+    #   Internal 内 : direction: down (er605 → VLANs)
+    #   VLANs はサブコンテナで grid 4 列に並べて 1 行で配置 → 全体を横長に
     out.append("direction: down")
     out.append("")
     # キャンバス背景
@@ -178,21 +187,26 @@ def render_unified(data: dict) -> str:
     out.append("}")
     out.append("")
 
+    # 監視系サービスは別ホストへのエッジで表現するため、デバイスラベルからは除外して圧縮
+    MON_SVC = {"zabbix_agent", "zabbix_server", "snmp_er605", "snmp"}
+
     def emit_device(d: dict, indent: str) -> None:
         shape, border = DEVICE_VISUAL.get(d["type"], DEVICE_VISUAL["other"])
         host = static_by_name.get(d["id"])
-        svcs = services_by_host.get(d["id"], [])
+        svcs = [s for s in services_by_host.get(d["id"], []) if s["name"] not in MON_SVC]
         lines = [f"**{esc(d['name'])}**"]
         if host:
             lines.append(esc(host["ip"]))
-        if d.get("notes"):
-            lines.append(esc(d["notes"]))
         if svcs:
-            svc_parts = []
-            for s in svcs:
-                p = f":{s['port']}" if "port" in s else ""
-                svc_parts.append(f"{s['name']}{p}")
-            lines.append("— " + " · ".join(svc_parts))
+            # サービスが具体的にあるならそれを優先(notes はしばしば重複するため省略)
+            # 2 個ずつで改行して横幅膨張を防ぐ
+            svc_parts = [s["name"] for s in svcs]
+            chunked = [" · ".join(svc_parts[i:i + 2]) for i in range(0, len(svc_parts), 2)]
+            lines.append("— " + chunked[0])
+            for c in chunked[1:]:
+                lines.append("   " + c)
+        elif d.get("notes"):
+            lines.append(esc(d["notes"]))
         label = "\\n".join(lines)
         out.append(f"{indent}{q(d['id'])}: \"{label}\" {{")
         out.append(f"{indent}  class: device")
@@ -210,12 +224,19 @@ def render_unified(data: dict) -> str:
         out.append(f"{q(z['id'])}: \"{esc(zlabel)}\" {{")
         out.append("  class: zone")
         out.append(f"  style.stroke: \"{zb}\"")
+        # DMZ は ax1800/ubuntu を横並び、Internal は er605 を上にして VLAN を grid で下に
+        out.append("  direction: " + ("right" if z["id"] == "dmz" else "down"))
 
         for d in devs_zone_root.get(z["id"], []):
             emit_device(d, "  ")
 
-        # internal zone 内の VLAN
-        if z["id"] == "internal":
+        # internal zone 内の VLAN — grid で 2 列に並べて 4:3 比率に寄せる
+        if z["id"] == "internal" and vlans_in_internal:
+            out.append('  "vlans": "" {')
+            out.append("    grid-columns: 4")
+            out.append("    grid-gap: 24")
+            out.append("    style.fill: \"transparent\"")
+            out.append("    style.stroke-width: 0")
             for v in vlans_in_internal:
                 vk = vlan_key(v)
                 vb = VLAN_BORDERS[vlan_color_idx % len(VLAN_BORDERS)]
@@ -227,21 +248,22 @@ def render_unified(data: dict) -> str:
                 parts.append(v["subnet"])
                 vlabel = "  ·  ".join(parts)
 
-                out.append(f"  {q('vlan_' + str(vk))}: \"{esc(vlabel)}\" {{")
-                out.append("    class: vlan")
-                out.append(f"    style.stroke: \"{vb}\"")
+                out.append(f"    {q('vlan_' + str(vk))}: \"{esc(vlabel)}\" {{")
+                out.append("      class: vlan")
+                out.append(f"      style.stroke: \"{vb}\"")
 
                 for d in devs_in_vlan.get(f"vlan_{vk}", []):
-                    emit_device(d, "    ")
+                    emit_device(d, "      ")
 
                 for h in dhcp_by_vlan.get(vk, []):
                     did = q(f"dhcp_{vk}_{h['category']}")
-                    out.append(f"    {did}: \"DHCP\\n{esc(h['category'])} ×{h['count']}\" {{")
-                    out.append("      class: dhcp")
-                    out.append(f"      shape: rectangle")
-                    out.append("    }")
+                    out.append(f"      {did}: \"DHCP\\n{esc(h['category'])} ×{h['count']}\" {{")
+                    out.append("        class: dhcp")
+                    out.append(f"        shape: rectangle")
+                    out.append("      }")
 
-                out.append("  }")
+                out.append("    }")
+            out.append("  }")
 
         out.append("}")
         out.append("")
@@ -266,20 +288,31 @@ def render_unified(data: dict) -> str:
             f"style.font-color: \"{T['text_dim']}\"; style.font-size: 10 }}"
         )
 
-    # 監視系(別ホストへのサービス依存)を破線で
+    # 監視系(別ホストへのサービス依存) — host ペアごとに集約して破線で1本に。
+    # ラベルは "Zabbix" / "SNMP" のように雑め(ポート省略)。
+    MON_LABEL = {
+        "zabbix_agent":  "Zabbix",
+        "zabbix_server": "Zabbix",
+        "snmp_er605":    "SNMP",
+        "snmp":          "SNMP",
+    }
+    mon_edges: dict = {}  # (src_host, dst_host) -> set[label]
     for s in data.get("services", []):
         for dep in s.get("depends_on", []):
             dep_svc = svc_by_name.get(dep)
             if not dep_svc or dep_svc["host"] == s["host"]:
                 continue
-            a = ref(s["host"])
-            b = ref(dep_svc["host"])
-            port = f":{dep_svc['port']}" if "port" in dep_svc else ""
-            out.append(
-                f"{a} -> {b}: \"{esc(dep + port)}\" {{ "
-                f"style.stroke: \"{T['violet']}\"; style.stroke-dash: 4; "
-                f"style.font-color: \"{T['text_dim']}\"; style.font-size: 10 }}"
-            )
+            key = (s["host"], dep_svc["host"])
+            mon_edges.setdefault(key, []).append(MON_LABEL.get(dep, dep))
+    for (src, dst), labels in mon_edges.items():
+        seen = list(dict.fromkeys(labels))  # 重複排除しつつ順序維持
+        label = " / ".join(seen) + " 監視"
+        out.append(
+            f"{ref(src)} -> {ref(dst)}: \"{esc(label)}\" {{ "
+            f"style.stroke: \"{T['violet']}\"; style.stroke-dash: 4; "
+            f"style.stroke-width: 1; "
+            f"style.font-color: \"{T['text_dim']}\"; style.font-size: 10 }}"
+        )
 
     return "\n".join(out) + "\n"
 

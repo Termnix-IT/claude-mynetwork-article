@@ -36,12 +36,13 @@ classes: {
 "dmz": "外部公開ゾーン・DMZ  AX1800 LAN / 192.168.5.x" {
   class: zone
   style.stroke: "#F59E0B"
+  direction: right
   "ax1800": "**AX1800**\n192.168.5.1\nポートFW / DDNS / DHCP / IPv6" {
     class: device
     shape: hexagon
     style.stroke: "#F59E0B"
   }
-  "ubuntu": "**Ubuntu (iiyama)**\n192.168.5.9\nWeb / Minecraft / Discord Bot / AnyDesk\n— web:80 · minecraft:25565 · discord_bot · anydesk · zabbix_agent:10050" {
+  "ubuntu": "**Ubuntu (iiyama)**\n192.168.5.9\n— web · minecraft\n   discord_bot · anydesk" {
     class: device
     shape: rectangle
     style.stroke: "#34D399"
@@ -51,42 +52,39 @@ classes: {
 "internal": "内部ネットワーク  ER605 配下" {
   class: zone
   style.stroke: "#818CF8"
-  "er605": "**ER605**\n192.168.5.2\nVLAN / ACL / SNMP\n— snmp_er605:161" {
+  direction: down
+  "er605": "**ER605**\n192.168.5.2\nVLAN / ACL / SNMP" {
     class: device
     shape: hexagon
     style.stroke: "#F59E0B"
   }
-  "vlan_10": "VLAN10  ·  clients  ·  192.168.10.0/24" {
-    class: vlan
-    style.stroke: "#22D3EE"
-    "sw": "**SG108E**\n192.168.10.2" {
-      class: device
-      shape: queue
+  "vlans": "" {
+    grid-columns: 4
+    grid-gap: 24
+    style.fill: "transparent"
+    style.stroke-width: 0
+    "vlan_10": "VLAN10  ·  clients  ·  192.168.10.0/24" {
+      class: vlan
       style.stroke: "#22D3EE"
     }
-  }
-  "vlan_20": "VLAN20  ·  servers  ·  192.168.20.0/24" {
-    class: vlan
-    style.stroke: "#34D399"
-    "rpi": "**Raspberry Pi**\n192.168.20.100\nZabbix Server / SMB\n— samba:445 · zabbix_server" {
-      class: device
-      shape: rectangle
+    "vlan_20": "VLAN20  ·  servers  ·  192.168.20.0/24" {
+      class: vlan
       style.stroke: "#34D399"
     }
-  }
-  "vlan_30": "VLAN30  ·  wifi  ·  192.168.30.0/24" {
-    class: vlan
-    style.stroke: "#F59E0B"
-  }
-  "vlan_40": "VLAN40  ·  test  ·  192.168.40.0/24" {
-    class: vlan
-    style.stroke: "#F87171"
+    "vlan_30": "VLAN30  ·  wifi  ·  192.168.30.0/24" {
+      class: vlan
+      style.stroke: "#F59E0B"
+    }
+    "vlan_40": "VLAN40  ·  test  ·  192.168.40.0/24" {
+      class: vlan
+      style.stroke: "#F87171"
+    }
   }
 }
 
 "dmz"."ax1800" -- "dmz"."ubuntu": "lan1 ↔ lan1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
 "dmz"."ax1800" -- "internal"."er605": "lan2 ↔ wan" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
-"internal"."er605" -- "internal"."vlan_10"."sw": "lan1 ↔ 1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
-"internal"."er605" -- "internal"."vlan_20"."rpi": "lan2 ↔ lan1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
-"internal"."vlan_20"."rpi" -> "dmz"."ubuntu": "zabbix_agent:10050" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.font-color: "#94A3B8"; style.font-size: 10 }
-"internal"."vlan_20"."rpi" -> "internal"."er605": "snmp_er605:161" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."er605" -- "internal"."vlans"."vlan_10"."sw": "lan1 ↔ 1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."er605" -- "internal"."vlans"."vlan_20"."rpi": "lan2 ↔ lan1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."vlans"."vlan_20"."rpi" -> "dmz"."ubuntu": "Zabbix 監視" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.stroke-width: 1; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."vlans"."vlan_20"."rpi" -> "internal"."er605": "SNMP 監視" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.stroke-width: 1; style.font-color: "#94A3B8"; style.font-size: 10 }
