@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""network.yaml から draw.io 風レイアウトの D2 構成図を生成し SVG にレンダリングする。
+"""network.yaml から構成図 (D2 -> SVG) を生成する。
 
-レイアウト:
-  - 物理配線図 (physical): zone をトップレベル swimlane、配線を描画
-  - L2/L3 論理図 (logical): zone + VLAN を入れ子 swimlane、固定IP/DHCP表示
-  - サービス依存図 (services): ホストごとにグループ、依存矢印
+メイン: `network` (統合1枚, ダーク×テクニカルドキュメント風)
+サブ視点: physical / logical / services (開発・デバッグ用)
 """
 from __future__ import annotations
 
@@ -20,40 +18,55 @@ ROOT = Path(__file__).resolve().parent.parent
 YAML_PATH = ROOT / "network.yaml"
 OUT_DIR = ROOT / "diagrams"
 
-# ---- 配色(draw.io 既存図に準拠したライトテーマ)----
-ZONE_STYLE = {
-    "dmz":      {"fill": "#FFF2CC", "stroke": "#D6B656"},
-    "internal": {"fill": "#D5E8D4", "stroke": "#82B366"},
-}
-ZONE_DEFAULT = {"fill": "#F5F5F5", "stroke": "#999999"}
+# ============================================================================
+# ダーク×テクニカル パレット (ポートフォリオの indigo/cyan アクセントを継承)
+# ============================================================================
+T = {
+    "bg":             "#0D1117",
+    "surface":        "#161B22",
+    "surface_alt":    "#1F2937",
+    "border":         "#30363D",
 
-VLAN_STYLES = [
-    {"fill": "#DAE8FC", "stroke": "#6C8EBF"},  # clients
-    {"fill": "#D5E8D4", "stroke": "#82B366"},  # servers
-    {"fill": "#FFF2CC", "stroke": "#D6B656"},  # wifi
-    {"fill": "#F8CECC", "stroke": "#B85450"},  # test
-    {"fill": "#E1D5E7", "stroke": "#9673A6"},
-    {"fill": "#FFE6CC", "stroke": "#D79B00"},
-]
+    "text":           "#E6EDF3",
+    "text_dim":       "#94A3B8",
+
+    "indigo":         "#818CF8",  # ER605 / 内部zone
+    "cyan":           "#22D3EE",  # VLAN強調・switch
+    "amber":          "#F59E0B",  # router / DMZ枠
+    "emerald":        "#34D399",  # server
+    "rose":           "#F87171",  # test VLAN
+    "violet":         "#A78BFA",  # 監視ライン
+    "slate":          "#64748B",  # 一般ライン
+
+    "lan":            "#60A5FA",
+    "fiber":          "#FB923C",
+}
+
+ZONE_BORDER = {
+    "dmz":      T["amber"],
+    "internal": T["indigo"],
+}
+
+VLAN_BORDERS = [T["cyan"], T["emerald"], T["amber"], T["rose"], T["violet"]]
 
 DEVICE_VISUAL = {
-    # type: (shape, fill, stroke)
-    "router": ("hexagon", "#F0A30A", "#BD7000"),
-    "switch": ("queue",   "#6C8EBF", "#23445D"),
-    "ap":     ("diamond", "#9673A6", "#5B3D6D"),
-    "server": ("rectangle", "#82B366", "#4D7A3A"),
-    "nas":    ("cylinder", "#82B366", "#4D7A3A"),
-    "pc":     ("rectangle", "#CCCCCC", "#666666"),
-    "iot":    ("rectangle", "#F8CECC", "#B85450"),
-    "other":  ("rectangle", "#FFFFFF", "#999999"),
+    # type: (shape, border_color)
+    "router": ("hexagon",    T["amber"]),
+    "switch": ("queue",      T["cyan"]),
+    "ap":     ("diamond",    T["violet"]),
+    "server": ("rectangle",  T["emerald"]),
+    "nas":    ("cylinder",   T["emerald"]),
+    "pc":     ("rectangle",  T["text_dim"]),
+    "iot":    ("rectangle",  T["rose"]),
+    "other":  ("rectangle",  T["text_dim"]),
 }
 
-CABLE_COLOR = {"lan": "#6C8EBF", "fiber": "#FF8000"}
+FONT_MONO = "Space Mono"
 
 
-# ---------------------------------------------------------------------------
-# 共通ユーティリティ
-# ---------------------------------------------------------------------------
+# ============================================================================
+# 共通
+# ============================================================================
 def load_data() -> dict:
     return yaml.safe_load(YAML_PATH.read_text(encoding="utf-8")) or {}
 
@@ -75,280 +88,271 @@ def vlan_key(v: dict):
 
 
 def host_vlan_map(data: dict) -> dict:
-    """device id -> 所属 VLAN キー(なければ None)。hosts.static 由来。"""
-    m = {}
-    for h in data.get("hosts", {}).get("static", []):
-        m[h["name"]] = h["vlan"]
-    return m
+    return {h["name"]: h["vlan"] for h in data.get("hosts", {}).get("static", [])}
 
 
 def device_container_path(dev: dict, host_vlans: dict, dmz_vlan_key) -> list:
-    """device がどの container パスに入るか。
-    例: ["dmz"] / ["internal", "vlan_10"] / ["internal"]
-    """
     zone = dev.get("zone")
     if zone is None:
         return []
     path = [zone]
-    vlan = host_vlans.get(dev["id"])
-    # 同じ意味の "dmz" vlan は zone と重複するため入れ子化しない
-    if vlan is not None and vlan != dmz_vlan_key and zone != "dmz":
-        path.append(f"vlan_{vlan}")
+    v = host_vlans.get(dev["id"])
+    if v is not None and v != dmz_vlan_key and zone != "dmz":
+        path.append(f"vlan_{v}")
     return path
 
 
-def device_full_id(dev_id: str, path: list) -> str:
-    return ".".join([*[q(p) for p in path], q(dev_id)])
-
-
-# ---------------------------------------------------------------------------
-# 物理配線図
-# ---------------------------------------------------------------------------
-def render_physical(data: dict) -> str:
-    out: list[str] = ["# 物理配線図 (auto-generated)", "direction: down", ""]
-
-    devices = data.get("devices", [])
-    zones = data.get("zones", [])
-    devs_by_zone: dict = {}
-    standalone: list = []
-    for d in devices:
-        z = d.get("zone")
-        if z:
-            devs_by_zone.setdefault(z, []).append(d)
-        else:
-            standalone.append(d)
-
-    def emit_device(d: dict, indent: str) -> None:
-        shape, fill, stroke = DEVICE_VISUAL.get(d["type"], DEVICE_VISUAL["other"])
-        label_lines = [f"**{esc(d['name'])}**", f"_{d['type']}_"]
-        if d.get("notes"):
-            label_lines.append(esc(d["notes"]))
-        label = "\\n".join(label_lines)
-        out.append(f"{indent}{q(d['id'])}: \"{label}\" {{")
-        out.append(f"{indent}  shape: {shape}")
-        out.append(f"{indent}  style.fill: \"{fill}\"")
-        out.append(f"{indent}  style.stroke: \"{stroke}\"")
-        out.append(f"{indent}  style.font-color: \"#000000\"")
-        out.append(f"{indent}}}")
-
-    for z in zones:
-        zs = ZONE_STYLE.get(z["id"], ZONE_DEFAULT)
-        label = z["name"] + (f" ({z['description']})" if z.get("description") else "")
-        out.append(f"{q(z['id'])}: \"{esc(label)}\" {{")
-        out.append(f"  style.fill: \"{zs['fill']}\"")
-        out.append(f"  style.stroke: \"{zs['stroke']}\"")
-        out.append(f"  style.border-radius: 12")
-        out.append(f"  style.font-size: 16")
-        for d in devs_by_zone.get(z["id"], []):
-            emit_device(d, "  ")
-        out.append("}")
-        out.append("")
-
-    for d in standalone:
-        emit_device(d, "")
-    out.append("")
-
-    # ケーブル
-    dev_zone = {d["id"]: d.get("zone") for d in devices}
-    for c in data.get("cables", []):
-        a_id, b_id = c["from"]["device"], c["to"]["device"]
-        a = ".".join(filter(None, [q(dev_zone[a_id]) if dev_zone.get(a_id) else None, q(a_id)]))
-        b = ".".join(filter(None, [q(dev_zone[b_id]) if dev_zone.get(b_id) else None, q(b_id)]))
-        color = CABLE_COLOR.get(c["type"], "#666666")
-        label = f"{c['from']['port']} ↔ {c['to']['port']} ({c['type']})"
-        out.append(
-            f"{a} -- {b}: \"{label}\" {{ "
-            f"style.stroke: \"{color}\"; style.stroke-width: 2 }}"
-        )
-    return "\n".join(out) + "\n"
-
-
-# ---------------------------------------------------------------------------
-# L2/L3 論理図
-# ---------------------------------------------------------------------------
-def render_logical(data: dict) -> str:
-    out: list[str] = ["# L2/L3 論理図 (auto-generated)", "direction: down", ""]
-
+# ============================================================================
+# 統合図 (メイン)
+# ============================================================================
+def render_unified(data: dict) -> str:
     devices = data.get("devices", [])
     devices_by_id = index_by(devices, "id")
     zones = data.get("zones", [])
     vlans = data.get("vlans", [])
     host_vlans = host_vlan_map(data)
-
-    # DMZ を表す VLAN キー(zone と重複している)
-    dmz_vlan_key = None
-    for v in vlans:
-        if v.get("name") == "dmz" and "id" not in v:
-            dmz_vlan_key = vlan_key(v)
-            break
-
-    # zone -> [vlan(非dmz)]
-    vlans_by_zone: dict = {}
-    standalone_vlans: list = []
-    for v in vlans:
-        if vlan_key(v) == dmz_vlan_key:
-            continue
-        # 簡易: id 付きの VLAN は internal に配置
-        vlans_by_zone.setdefault("internal", []).append(v)
-
-    # zone 直属の device(VLANに属さない / DMZ)
-    devs_in_zone_root: dict = {}
-    # vlan -> [device]
-    devs_in_vlan: dict = {}
-    for d in devices:
-        path = device_container_path(d, host_vlans, dmz_vlan_key)
-        if len(path) == 1:
-            devs_in_zone_root.setdefault(path[0], []).append(d)
-        elif len(path) == 2:
-            devs_in_vlan.setdefault(path[1], []).append(d)
-
-    # hosts.static で zone 配下に追加されないもの (device定義が無い等) はスキップ
-    static_hosts = data.get("hosts", {}).get("static", [])
-    static_by_name = {h["name"]: h for h in static_hosts}
+    static_by_name = {h["name"]: h for h in data.get("hosts", {}).get("static", [])}
     dhcp_by_vlan: dict = {}
     for h in data.get("hosts", {}).get("dhcp", []):
         dhcp_by_vlan.setdefault(h["vlan"], []).append(h)
+    services_by_host: dict = {}
+    for s in data.get("services", []):
+        services_by_host.setdefault(s["host"], []).append(s)
+    svc_by_name = {s["name"]: s for s in data.get("services", [])}
+
+    # dmz の untagged VLAN キー(zone と重複)
+    dmz_vk = None
+    for v in vlans:
+        if v.get("name") == "dmz" and "id" not in v:
+            dmz_vk = vlan_key(v)
+            break
+
+    # zone 配下の VLAN
+    vlans_in_internal = [v for v in vlans if vlan_key(v) != dmz_vk]
+
+    # 配置振り分け
+    devs_zone_root: dict = {}
+    devs_in_vlan: dict = {}
+    for d in devices:
+        path = device_container_path(d, host_vlans, dmz_vk)
+        if len(path) == 1:
+            devs_zone_root.setdefault(path[0], []).append(d)
+        elif len(path) == 2:
+            devs_in_vlan.setdefault(path[1], []).append(d)
+
+    out: list[str] = []
+    out.append("# 自宅ネットワーク構成図 (auto-generated)")
+    out.append("# Source: network.yaml")
+    out.append("")
+    out.append("direction: down")
+    out.append("")
+    # キャンバス背景
+    out.append("classes: {")
+    out.append("  zone: {")
+    out.append(f"    style.fill: \"{T['surface']}\"")
+    out.append(f"    style.font-color: \"{T['text']}\"")
+    out.append(f"    style.stroke-width: 1")
+    out.append(f"    style.border-radius: 6")
+    out.append(f"    style.font-size: 18")
+    out.append("  }")
+    out.append("  vlan: {")
+    out.append(f"    style.fill: \"{T['surface_alt']}\"")
+    out.append(f"    style.font-color: \"{T['text']}\"")
+    out.append(f"    style.stroke-width: 1")
+    out.append(f"    style.border-radius: 4")
+    out.append(f"    style.font-size: 13")
+    out.append("  }")
+    out.append("  device: {")
+    out.append(f"    style.fill: \"{T['bg']}\"")
+    out.append(f"    style.font-color: \"{T['text']}\"")
+    out.append(f"    style.stroke-width: 2")
+    out.append("  }")
+    out.append("  dhcp: {")
+    out.append(f"    style.fill: \"{T['surface']}\"")
+    out.append(f"    style.stroke: \"{T['text_dim']}\"")
+    out.append(f"    style.stroke-dash: 3")
+    out.append(f"    style.font-color: \"{T['text_dim']}\"")
+    out.append(f"    style.font-size: 12")
+    out.append(f"    style.border-radius: 4")
+    out.append("  }")
+    out.append("}")
+    out.append("")
 
     def emit_device(d: dict, indent: str) -> None:
-        shape, fill, stroke = DEVICE_VISUAL.get(d["type"], DEVICE_VISUAL["other"])
+        shape, border = DEVICE_VISUAL.get(d["type"], DEVICE_VISUAL["other"])
         host = static_by_name.get(d["id"])
-        ip = host["ip"] if host else ""
-        notes_lines = [f"**{esc(d['name'])}**"]
-        if ip:
-            notes_lines.append(esc(ip))
+        svcs = services_by_host.get(d["id"], [])
+        lines = [f"**{esc(d['name'])}**"]
+        if host:
+            lines.append(esc(host["ip"]))
         if d.get("notes"):
-            notes_lines.append(esc(d["notes"]))
-        label = "\\n".join(notes_lines)
+            lines.append(esc(d["notes"]))
+        if svcs:
+            svc_parts = []
+            for s in svcs:
+                p = f":{s['port']}" if "port" in s else ""
+                svc_parts.append(f"{s['name']}{p}")
+            lines.append("— " + " · ".join(svc_parts))
+        label = "\\n".join(lines)
         out.append(f"{indent}{q(d['id'])}: \"{label}\" {{")
+        out.append(f"{indent}  class: device")
         out.append(f"{indent}  shape: {shape}")
-        out.append(f"{indent}  style.fill: \"{fill}\"")
-        out.append(f"{indent}  style.stroke: \"{stroke}\"")
-        out.append(f"{indent}  style.font-color: \"#000000\"")
+        out.append(f"{indent}  style.stroke: \"{border}\"")
         out.append(f"{indent}}}")
 
-    vlan_style_idx = 0
+    # zone ループ
+    vlan_color_idx = 0
     for z in zones:
-        zs = ZONE_STYLE.get(z["id"], ZONE_DEFAULT)
-        zlabel = z["name"]
+        zb = ZONE_BORDER.get(z["id"], T["slate"])
+        zlabel = f"{z['name']}"
         if z.get("description"):
-            zlabel += f" ({z['description']})"
+            zlabel += f"  {z['description']}"
         out.append(f"{q(z['id'])}: \"{esc(zlabel)}\" {{")
-        out.append(f"  style.fill: \"{zs['fill']}\"")
-        out.append(f"  style.stroke: \"{zs['stroke']}\"")
-        out.append(f"  style.border-radius: 12")
-        out.append(f"  style.font-size: 16")
+        out.append("  class: zone")
+        out.append(f"  style.stroke: \"{zb}\"")
 
-        # zone 直下のデバイス
-        for d in devs_in_zone_root.get(z["id"], []):
+        for d in devs_zone_root.get(z["id"], []):
             emit_device(d, "  ")
 
-        # zone 配下の VLAN 群
-        for v in vlans_by_zone.get(z["id"], []):
-            vk = vlan_key(v)
-            vs = VLAN_STYLES[vlan_style_idx % len(VLAN_STYLES)]
-            vlan_style_idx += 1
-            vlabel_parts = []
-            if "id" in v:
-                vlabel_parts.append(f"VLAN{v['id']}")
-            vlabel_parts.append(v["name"])
-            vlabel_parts.append(v["subnet"])
-            vlabel = " / ".join(vlabel_parts)
+        # internal zone 内の VLAN
+        if z["id"] == "internal":
+            for v in vlans_in_internal:
+                vk = vlan_key(v)
+                vb = VLAN_BORDERS[vlan_color_idx % len(VLAN_BORDERS)]
+                vlan_color_idx += 1
+                parts = []
+                if "id" in v:
+                    parts.append(f"VLAN{v['id']}")
+                parts.append(v["name"])
+                parts.append(v["subnet"])
+                vlabel = "  ·  ".join(parts)
 
-            out.append(f"  {q('vlan_' + str(vk))}: \"{esc(vlabel)}\" {{")
-            out.append(f"    style.fill: \"{vs['fill']}\"")
-            out.append(f"    style.stroke: \"{vs['stroke']}\"")
-            out.append(f"    style.border-radius: 10")
-            out.append(f"    style.font-size: 13")
+                out.append(f"  {q('vlan_' + str(vk))}: \"{esc(vlabel)}\" {{")
+                out.append("    class: vlan")
+                out.append(f"    style.stroke: \"{vb}\"")
 
-            # この VLAN に居る固定IPデバイス
-            for d in devs_in_vlan.get(f"vlan_{vk}", []):
-                emit_device(d, "    ")
+                for d in devs_in_vlan.get(f"vlan_{vk}", []):
+                    emit_device(d, "    ")
 
-            # DHCP サマリ
-            for h in dhcp_by_vlan.get(vk, []):
-                dhcp_id = q(f"dhcp_{vk}_{h['category']}")
-                out.append(
-                    f"    {dhcp_id}: \"DHCP\\n{esc(h['category'])} x{h['count']}\" {{"
-                )
-                out.append(f"      style.fill: \"#FAFAFA\"")
-                out.append(f"      style.stroke: \"#888888\"")
-                out.append(f"      style.stroke-dash: 4")
-                out.append(f"      style.font-color: \"#000000\"")
-                out.append(f"    }}")
+                for h in dhcp_by_vlan.get(vk, []):
+                    did = q(f"dhcp_{vk}_{h['category']}")
+                    out.append(f"    {did}: \"DHCP\\n{esc(h['category'])} ×{h['count']}\" {{")
+                    out.append("      class: dhcp")
+                    out.append(f"      shape: rectangle")
+                    out.append("    }")
 
-            out.append("  }")
+                out.append("  }")
 
         out.append("}")
         out.append("")
 
-    # 接続(ケーブル基準) — 論理図でもルータ・スイッチの接続線を出す
-    dev_zone = {d["id"]: d.get("zone") for d in devices}
-
-    def container_ref(dev_id: str) -> str:
+    # === エッジ ===
+    def ref(dev_id: str) -> str:
         d = devices_by_id.get(dev_id)
         if not d:
             return q(dev_id)
-        path = device_container_path(d, host_vlans, dmz_vlan_key)
-        return device_full_id(dev_id, path)
+        path = device_container_path(d, host_vlans, dmz_vk)
+        return ".".join([*[q(p) for p in path], q(dev_id)])
 
+    # 物理配線
     for c in data.get("cables", []):
-        a = container_ref(c["from"]["device"])
-        b = container_ref(c["to"]["device"])
-        color = CABLE_COLOR.get(c["type"], "#666666")
+        a = ref(c["from"]["device"])
+        b = ref(c["to"]["device"])
+        color = T["lan"] if c["type"] == "lan" else T["fiber"]
+        label = f"{c['from']['port']} ↔ {c['to']['port']}"
         out.append(
-            f"{a} -- {b} {{ style.stroke: \"{color}\"; style.stroke-width: 2 }}"
+            f"{a} -- {b}: \"{label}\" {{ "
+            f"style.stroke: \"{color}\"; style.stroke-width: 2; "
+            f"style.font-color: \"{T['text_dim']}\"; style.font-size: 10 }}"
         )
 
-    # サービス依存のうち「別ホストへの監視関係」を破線で表す
-    svc_by_name = {s["name"]: s for s in data.get("services", [])}
+    # 監視系(別ホストへのサービス依存)を破線で
     for s in data.get("services", []):
         for dep in s.get("depends_on", []):
             dep_svc = svc_by_name.get(dep)
-            if not dep_svc:
+            if not dep_svc or dep_svc["host"] == s["host"]:
                 continue
-            if dep_svc["host"] == s["host"]:
-                continue
-            a = container_ref(s["host"])
-            b = container_ref(dep_svc["host"])
-            label_bits = [dep]
-            if "port" in dep_svc:
-                label_bits.append(f":{dep_svc['port']}")
+            a = ref(s["host"])
+            b = ref(dep_svc["host"])
+            port = f":{dep_svc['port']}" if "port" in dep_svc else ""
             out.append(
-                f"{a} -> {b}: \"{esc(''.join(label_bits))}\" {{ "
-                f"style.stroke: \"#666666\"; style.stroke-dash: 4 }}"
+                f"{a} -> {b}: \"{esc(dep + port)}\" {{ "
+                f"style.stroke: \"{T['violet']}\"; style.stroke-dash: 4; "
+                f"style.font-color: \"{T['text_dim']}\"; style.font-size: 10 }}"
             )
 
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# サービス依存図
-# ---------------------------------------------------------------------------
-def render_services(data: dict) -> str:
-    out: list[str] = ["# サービス依存図 (auto-generated)", "direction: right", ""]
-    devices_by_id = index_by(data.get("devices", []), "id")
+# ============================================================================
+# サブ視点: 簡易版 (開発確認用、ダークパレット流用)
+# ============================================================================
+def render_physical(data: dict) -> str:
+    """ケーブリングだけのシンプル図。"""
+    devices = data.get("devices", [])
+    devices_by_id = index_by(devices, "id")
+    zones = data.get("zones", [])
+    out = ["# 物理配線図", "direction: down", ""]
 
+    devs_by_zone: dict = {}
+    for d in devices:
+        devs_by_zone.setdefault(d.get("zone", "_"), []).append(d)
+
+    def emit(d, indent):
+        shape, border = DEVICE_VISUAL.get(d["type"], DEVICE_VISUAL["other"])
+        out.append(f"{indent}{q(d['id'])}: \"{esc(d['name'])}\" {{")
+        out.append(f"{indent}  shape: {shape}")
+        out.append(f"{indent}  style.fill: \"{T['bg']}\"")
+        out.append(f"{indent}  style.stroke: \"{border}\"")
+        out.append(f"{indent}  style.font-color: \"{T['text']}\"")
+        out.append(f"{indent}}}")
+
+    for z in zones:
+        out.append(f"{q(z['id'])}: \"{esc(z['name'])}\" {{")
+        out.append(f"  style.fill: \"{T['surface']}\"")
+        out.append(f"  style.stroke: \"{ZONE_BORDER.get(z['id'], T['slate'])}\"")
+        out.append(f"  style.font-color: \"{T['text']}\"")
+        for d in devs_by_zone.get(z["id"], []):
+            emit(d, "  ")
+        out.append("}")
+
+    dev_zone = {d["id"]: d.get("zone") for d in devices}
+    for c in data.get("cables", []):
+        a = ".".join(filter(None, [q(dev_zone[c["from"]["device"]]) if dev_zone.get(c["from"]["device"]) else None, q(c["from"]["device"])]))
+        b = ".".join(filter(None, [q(dev_zone[c["to"]["device"]]) if dev_zone.get(c["to"]["device"]) else None, q(c["to"]["device"])]))
+        color = T["lan"] if c["type"] == "lan" else T["fiber"]
+        out.append(f"{a} -- {b}: \"{c['from']['port']}↔{c['to']['port']}\" {{ "
+                   f"style.stroke: \"{color}\"; style.font-color: \"{T['text_dim']}\" }}")
+    return "\n".join(out) + "\n"
+
+
+def render_logical(data: dict) -> str:
+    """unified と同じだが配線/監視を省略した骨格版。"""
+    return render_unified(data)  # 統合図と同等
+
+
+def render_services(data: dict) -> str:
+    """サービス依存だけにフォーカス。"""
+    devices_by_id = index_by(data.get("devices", []), "id")
     services_by_host: dict = {}
     for s in data.get("services", []):
         services_by_host.setdefault(s["host"], []).append(s)
-
+    out = ["# サービス依存図", "direction: right", ""]
     for host, svcs in services_by_host.items():
-        host_label = devices_by_id.get(host, {}).get("name", host)
-        out.append(f"{q('host_' + host)}: \"{esc(host_label)}\" {{")
-        out.append("  style.fill: \"#F5F5F5\"")
-        out.append("  style.stroke: \"#666666\"")
-        out.append("  style.border-radius: 8")
-        out.append("  style.font-size: 14")
+        name = devices_by_id.get(host, {}).get("name", host)
+        out.append(f"{q('host_' + host)}: \"{esc(name)}\" {{")
+        out.append(f"  style.fill: \"{T['surface']}\"")
+        out.append(f"  style.stroke: \"{T['indigo']}\"")
+        out.append(f"  style.font-color: \"{T['text']}\"")
         for s in svcs:
             port = f"\\n:{s['port']}" if "port" in s else ""
             out.append(f"  {q('svc_' + s['name'])}: \"{esc(s['name'])}{port}\" {{")
             out.append("    shape: hexagon")
-            out.append("    style.fill: \"#FFFFFF\"")
-            out.append("    style.stroke: \"#82B366\"")
+            out.append(f"    style.fill: \"{T['bg']}\"")
+            out.append(f"    style.stroke: \"{T['emerald']}\"")
+            out.append(f"    style.font-color: \"{T['text']}\"")
             out.append("  }")
         out.append("}")
-        out.append("")
-
     svc_to_host = {s["name"]: s["host"] for s in data.get("services", [])}
     for s in data.get("services", []):
         for dep in s.get("depends_on", []):
@@ -356,15 +360,21 @@ def render_services(data: dict) -> str:
                 continue
             src = f'{q("host_" + s["host"])}.{q("svc_" + s["name"])}'
             dst = f'{q("host_" + svc_to_host[dep])}.{q("svc_" + dep)}'
-            out.append(f"{src} -> {dst}: depends")
-
+            out.append(f"{src} -> {dst}: depends {{ style.stroke: \"{T['violet']}\" }}")
     return "\n".join(out) + "\n"
 
 
-# ---------------------------------------------------------------------------
+# ============================================================================
 # CLI
-# ---------------------------------------------------------------------------
-TARGETS = {"physical": render_physical, "logical": render_logical, "services": render_services}
+# ============================================================================
+TARGETS = {
+    "network":  render_unified,
+    "physical": render_physical,
+    "logical":  render_logical,
+    "services": render_services,
+}
+
+DEFAULT_TARGETS = ["network"]
 
 
 def write_and_render(name: str, content: str, render_svg: bool) -> None:
@@ -378,31 +388,40 @@ def write_and_render(name: str, content: str, render_svg: bool) -> None:
         return
     svg_path = OUT_DIR / f"{name}.svg"
     result = subprocess.run(
-        ["d2", "--theme", "0", "--layout", "elk", str(d2_path), str(svg_path)],
+        ["d2", "--theme", "200", "--dark-theme", "200",
+         "--layout", "elk", "--pad", "32",
+         "--font-regular", FONT_MONO,
+         str(d2_path), str(svg_path)],
         capture_output=True, text=True,
     )
     if result.returncode != 0:
-        print(f"ERROR rendering {name}: {result.stderr}", file=sys.stderr)
-    else:
-        print(f"rendered {svg_path.relative_to(ROOT)}")
+        # フォント引数なしで再試行
+        result = subprocess.run(
+            ["d2", "--theme", "200", "--layout", "elk", "--pad", "32",
+             str(d2_path), str(svg_path)],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            print(f"ERROR rendering {name}: {result.stderr}", file=sys.stderr)
+            return
+    print(f"rendered {svg_path.relative_to(ROOT)}")
 
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("targets", nargs="*", default=["all"])
+    p.add_argument("targets", nargs="*", default=DEFAULT_TARGETS,
+                   help="network(default) / physical / logical / services / all")
     p.add_argument("--no-svg", action="store_true")
     args = p.parse_args()
 
-    valid = set(TARGETS) | {"all"}
-    for t in args.targets:
-        if t not in valid:
-            print(f"unknown target: {t}", file=sys.stderr)
-            return 2
-
     OUT_DIR.mkdir(exist_ok=True)
     data = load_data()
-    targets = list(TARGETS) if "all" in args.targets or not args.targets else args.targets
+    targets = list(TARGETS) if "all" in args.targets else (args.targets or DEFAULT_TARGETS)
+
     for name in targets:
+        if name not in TARGETS:
+            print(f"unknown target: {name}", file=sys.stderr)
+            return 2
         write_and_render(name, TARGETS[name](data), render_svg=not args.no_svg)
     return 0
 

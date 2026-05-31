@@ -1,0 +1,92 @@
+# 自宅ネットワーク構成図 (auto-generated)
+# Source: network.yaml
+
+direction: down
+
+classes: {
+  zone: {
+    style.fill: "#161B22"
+    style.font-color: "#E6EDF3"
+    style.stroke-width: 1
+    style.border-radius: 6
+    style.font-size: 18
+  }
+  vlan: {
+    style.fill: "#1F2937"
+    style.font-color: "#E6EDF3"
+    style.stroke-width: 1
+    style.border-radius: 4
+    style.font-size: 13
+  }
+  device: {
+    style.fill: "#0D1117"
+    style.font-color: "#E6EDF3"
+    style.stroke-width: 2
+  }
+  dhcp: {
+    style.fill: "#161B22"
+    style.stroke: "#94A3B8"
+    style.stroke-dash: 3
+    style.font-color: "#94A3B8"
+    style.font-size: 12
+    style.border-radius: 4
+  }
+}
+
+"dmz": "外部公開ゾーン・DMZ  AX1800 LAN / 192.168.5.x" {
+  class: zone
+  style.stroke: "#F59E0B"
+  "ax1800": "**AX1800**\n192.168.5.1\nポートFW / DDNS / DHCP / IPv6" {
+    class: device
+    shape: hexagon
+    style.stroke: "#F59E0B"
+  }
+  "ubuntu": "**Ubuntu (iiyama)**\n192.168.5.9\nWeb / Minecraft / Discord Bot / AnyDesk\n— web:80 · minecraft:25565 · discord_bot · anydesk · zabbix_agent:10050" {
+    class: device
+    shape: rectangle
+    style.stroke: "#34D399"
+  }
+}
+
+"internal": "内部ネットワーク  ER605 配下" {
+  class: zone
+  style.stroke: "#818CF8"
+  "er605": "**ER605**\n192.168.5.2\nVLAN / ACL / SNMP\n— snmp_er605:161" {
+    class: device
+    shape: hexagon
+    style.stroke: "#F59E0B"
+  }
+  "vlan_10": "VLAN10  ·  clients  ·  192.168.10.0/24" {
+    class: vlan
+    style.stroke: "#22D3EE"
+    "sw": "**SG108E**\n192.168.10.2" {
+      class: device
+      shape: queue
+      style.stroke: "#22D3EE"
+    }
+  }
+  "vlan_20": "VLAN20  ·  servers  ·  192.168.20.0/24" {
+    class: vlan
+    style.stroke: "#34D399"
+    "rpi": "**Raspberry Pi**\n192.168.20.100\nZabbix Server / SMB\n— samba:445 · zabbix_server" {
+      class: device
+      shape: rectangle
+      style.stroke: "#34D399"
+    }
+  }
+  "vlan_30": "VLAN30  ·  wifi  ·  192.168.30.0/24" {
+    class: vlan
+    style.stroke: "#F59E0B"
+  }
+  "vlan_40": "VLAN40  ·  test  ·  192.168.40.0/24" {
+    class: vlan
+    style.stroke: "#F87171"
+  }
+}
+
+"dmz"."ax1800" -- "dmz"."ubuntu": "lan1 ↔ lan1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"dmz"."ax1800" -- "internal"."er605": "lan2 ↔ wan" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."er605" -- "internal"."vlan_10"."sw": "lan1 ↔ 1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."er605" -- "internal"."vlan_20"."rpi": "lan2 ↔ lan1" { style.stroke: "#60A5FA"; style.stroke-width: 2; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."vlan_20"."rpi" -> "dmz"."ubuntu": "zabbix_agent:10050" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.font-color: "#94A3B8"; style.font-size: 10 }
+"internal"."vlan_20"."rpi" -> "internal"."er605": "snmp_er605:161" { style.stroke: "#A78BFA"; style.stroke-dash: 4; style.font-color: "#94A3B8"; style.font-size: 10 }
